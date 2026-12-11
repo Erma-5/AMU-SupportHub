@@ -1,0 +1,628 @@
+// AMU SupportHub — Prisma Schema (SQLite Compatible)
+// All enums converted to String, JSON fields to Text for SQLite compatibility
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users & Auth ─────────────────────────────────────────────────────────────
+
+model User {
+  id                String        @id @default(uuid())
+  universityId      String        @unique
+  userType          String        // "STUDENT" or "STAFF"
+  email             String?       @unique
+  passwordHash      String?
+  fullName          String
+  department        String?
+  phoneNumber       String?
+  accountStatus     String        @default("PENDING_VERIFICATION") // "PENDING_VERIFICATION", "ACTIVE", "SUSPENDED", "DEACTIVATED"
+  refreshTokenHash  String?
+  lastLoginAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relations
+  roles                   UserRole[]
+  verificationCase        VerificationCase?
+  submittedRequests       SupportRequest[]       @relation("ReporterRequests")
+  assignedRequests        SupportRequest[]       @relation("AssigneeRequests")
+  requestHistoryEntries   RequestHistory[]
+  incidentsCreated        Incident[]             @relation("IncidentCreator")
+  incidentsAssigned       Incident[]             @relation("IncidentAssignee")
+  maintenanceTasksAssigned MaintenanceTask[]      @relation("TaskAssignee")
+  workOrdersAssigned      WorkOrder[]            @relation("WorkOrderAssignee")
+  articlesAuthored        KnowledgeArticle[]
+  inventoryTransactions   InventoryTransaction[]
+  auditLogs               AuditLog[]
+  notifications           Notification[]
+
+  @@index([userType])
+  @@index([accountStatus])
+  @@map("users")
+}
+
+model Role {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  description String?
+  createdAt   DateTime     @default(now())
+
+  userRoles   UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  action      String           // e.g. "request:assign", "asset:create"
+  resource    String
+  description String?
+
+  rolePermissions RolePermission[]
+
+  @@unique([action, resource])
+  @@map("permissions")
+}
+
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  grantedAt DateTime @default(now())
+  grantedBy String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String @id @default(uuid())
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ─── Verification ─────────────────────────────────────────────────────────────
+
+model VerificationCase {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  userType            String   // "STUDENT" or "STAFF"
+  idImageStoragePath  String?
+  idImageDeletedAt    DateTime?
+  ocrResult           String?  // JSON as text
+  ocrConfidence       Float?
+  verificationStatus  String   @default("PENDING") // "PENDING", "VERIFIED", "FAILED", "MANUAL_REVIEW", "REJECTED"
+  failureReason       String?
+  reviewedBy          String?
+  reviewNotes         String?
+  attemptCount        Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([verificationStatus])
+  @@map("verification_cases")
+}
+
+// ─── Locations ────────────────────────────────────────────────────────────────
+
+model Location {
+  id          String   @id @default(uuid())
+  campus      String
+  building    String?
+  floor       String?
+  room        String?
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  requests SupportRequest[]
+  assets   Asset[]
+
+  @@index([campus, building])
+  @@map("locations")
+}
+
+// ─── Categories ───────────────────────────────────────────────────────────────
+
+model Category {
+  id              String   @id @default(uuid())
+  name            String   @unique
+  description     String?
+  responsibleUnit String?
+  defaultPriority String   @default("MEDIUM") // "LOW", "MEDIUM", "HIGH", "CRITICAL"
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  requests          SupportRequest[]
+  knowledgeArticles KnowledgeArticle[]
+  slaPolicy         SlaPolicy?
+
+  @@map("categories")
+}
+
+// ─── Support Requests ─────────────────────────────────────────────────────────
+
+model SupportRequest {
+  id              String   @id @default(uuid())
+  requestNumber   String   @unique // SR-2026-00001
+  reporterId      String
+  categoryId      String
+  locationId      String
+  title           String
+  description     String
+  priority        String   @default("MEDIUM") // "LOW", "MEDIUM", "HIGH", "CRITICAL"
+  status          String   @default("SUBMITTED") // "SUBMITTED", "UNDER_REVIEW", "ASSIGNED", "IN_PROGRESS", "WAITING", "RESOLVED", "CLOSED", "REOPENED"
+  assignedToId    String?
+  assignedTeam    String?
+  assetId         String?
+  resolutionNotes String?
+  closedAt        DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  reporter   User      @relation("ReporterRequests", fields: [reporterId], references: [id])
+  assignedTo User?     @relation("AssigneeRequests", fields: [assignedToId], references: [id])
+  category   Category  @relation(fields: [categoryId], references: [id])
+  location   Location  @relation(fields: [locationId], references: [id])
+  asset      Asset?    @relation(fields: [assetId], references: [id])
+
+  history        RequestHistory[]
+  attachments    Attachment[]
+  slaEvents      SlaEvent[]
+  incidentLinks  IncidentRequestLink[]
+  duplicateOf    DuplicateLink[]     @relation("OriginalRequest")
+  duplicateLinks DuplicateLink[]     @relation("DuplicateRequest")
+  feedback       RequestFeedback?
+
+  @@index([status])
+  @@index([reporterId])
+  @@index([assignedToId])
+  @@index([categoryId])
+  @@index([locationId])
+  @@index([createdAt])
+  @@map("support_requests")
+}
+
+model RequestHistory {
+  id        String   @id @default(uuid())
+  requestId String
+  actorId   String?
+  eventType String
+  fromStatus String?  // "SUBMITTED", "UNDER_REVIEW", etc.
+  toStatus  String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  request SupportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor   User?          @relation(fields: [actorId], references: [id])
+
+  @@index([requestId])
+  @@map("request_history")
+}
+
+model RequestFeedback {
+  id          String   @id @default(uuid())
+  requestId   String   @unique
+  rating      Int      // 1–5
+  comment     String?
+  submittedAt DateTime @default(now())
+
+  request SupportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@map("request_feedback")
+}
+
+model Attachment {
+  id              String   @id @default(uuid())
+  requestId       String?
+  workOrderId     String?
+  originalName    String
+  storagePath     String
+  mimeType        String
+  sizeBytes       Int
+  uploadedBy      String
+  isMalwareSafe   Boolean  @default(false)
+  scanCompletedAt DateTime?
+  deleteAfter     DateTime?
+  createdAt       DateTime @default(now())
+
+  request   SupportRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  workOrder WorkOrder?      @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+// ─── Duplicate Detection ──────────────────────────────────────────────────────
+
+model DuplicateLink {
+  id              String   @id @default(uuid())
+  originalId      String
+  duplicateId     String
+  similarityScore Float
+  confirmedBy     String?
+  confirmedAt     DateTime?
+  rejectedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  original  SupportRequest @relation("OriginalRequest",  fields: [originalId],  references: [id], onDelete: Cascade)
+  duplicate SupportRequest @relation("DuplicateRequest", fields: [duplicateId], references: [id], onDelete: Cascade)
+
+  @@unique([originalId, duplicateId])
+  @@map("duplicate_links")
+}
+
+// ─── Incidents ────────────────────────────────────────────────────────────────
+
+model Incident {
+  id                String   @id @default(uuid())
+  incidentNumber    String   @unique // INC-2026-00001
+  title             String
+  description       String
+  severity          String   @default("MEDIUM") // "LOW", "MEDIUM", "HIGH", "CRITICAL"
+  status            String   @default("OPEN") // "OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"
+  affectedLocations String   // semicolon-separated location IDs
+  createdById       String
+  assignedToId      String?
+  restoredAt        DateTime?
+  closedAt          DateTime?
+  resolutionSummary String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  createdBy     User                  @relation("IncidentCreator",  fields: [createdById],  references: [id])
+  assignedTo    User?                 @relation("IncidentAssignee", fields: [assignedToId], references: [id])
+  requestLinks  IncidentRequestLink[]
+  statusUpdates IncidentUpdate[]
+
+  @@index([status])
+  @@map("incidents")
+}
+
+model IncidentRequestLink {
+  id         String   @id @default(uuid())
+  incidentId String
+  requestId  String
+  linkedAt   DateTime @default(now())
+  linkedBy   String?
+
+  incident Incident       @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  request  SupportRequest @relation(fields: [requestId],  references: [id], onDelete: Cascade)
+
+  @@unique([incidentId, requestId])
+  @@map("incident_request_links")
+}
+
+model IncidentUpdate {
+  id               String   @id @default(uuid())
+  incidentId       String
+  content          String
+  publishedToUsers Boolean  @default(false)
+  authorId         String?
+  createdAt        DateTime @default(now())
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@map("incident_updates")
+}
+
+// ─── Assets ───────────────────────────────────────────────────────────────────
+
+model Asset {
+  id             String   @id @default(uuid())
+  assetTag       String   @unique
+  name           String
+  description    String?
+  categoryId     String?
+  locationId     String?
+  department     String?
+  manufacturer   String?
+  model          String?
+  serialNumber   String?
+  purchaseDate   DateTime?
+  warrantyExpiry DateTime?
+  status         String   @default("ACTIVE") // "ACTIVE", "UNDER_MAINTENANCE", "RETIRED", "DISPOSED"
+  qrCodePath     String?
+  riskScore      Float?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  location          Location?                 @relation(fields: [locationId], references: [id])
+  requests          SupportRequest[]
+  maintenancePlans  MaintenancePlan[]
+  maintenanceHistory AssetMaintenanceHistory[]
+  dependencies      AssetDependency[]         @relation("DependentAsset")
+  dependents        AssetDependency[]         @relation("RequiredAsset")
+  inventoryUsage    InventoryTransaction[]
+
+  @@index([status])
+  @@index([locationId])
+  @@map("assets")
+}
+
+model AssetMaintenanceHistory {
+  id          String   @id @default(uuid())
+  assetId     String
+  workOrderId String?
+  description String
+  performedBy String?
+  performedAt DateTime @default(now())
+
+  asset     Asset      @relation(fields: [assetId],     references: [id], onDelete: Cascade)
+  workOrder WorkOrder? @relation(fields: [workOrderId], references: [id])
+
+  @@index([assetId])
+  @@map("asset_maintenance_history")
+}
+
+model AssetDependency {
+  id               String   @id @default(uuid())
+  dependentAssetId String
+  requiredAssetId  String
+  relationshipType String?
+  notes            String?
+  recordedBy       String?
+  createdAt        DateTime @default(now())
+
+  dependentAsset Asset @relation("DependentAsset", fields: [dependentAssetId], references: [id], onDelete: Cascade)
+  requiredAsset  Asset @relation("RequiredAsset",  fields: [requiredAssetId],  references: [id], onDelete: Cascade)
+
+  @@unique([dependentAssetId, requiredAssetId])
+  @@map("asset_dependencies")
+}
+
+// ─── Preventive Maintenance ───────────────────────────────────────────────────
+
+model MaintenancePlan {
+  id               String   @id @default(uuid())
+  assetId          String
+  title            String
+  description      String?
+  frequency        String   // "DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "BIANNUAL", "ANNUAL", "CUSTOM"
+  customIntervalDays Int?
+  responsibleTeam  String?
+  checklist        String?  // JSON as text
+  isActive         Boolean  @default(true)
+  nextDueAt        DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  asset Asset             @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  tasks MaintenanceTask[]
+
+  @@index([assetId])
+  @@map("maintenance_plans")
+}
+
+model MaintenanceTask {
+  id               String   @id @default(uuid())
+  planId           String?
+  assetId          String?
+  title            String
+  description      String?
+  status           String   @default("SCHEDULED") // "SCHEDULED", "IN_PROGRESS", "COMPLETED", "OVERDUE", "CANCELLED"
+  dueAt            DateTime
+  assignedToId     String?
+  completedAt      DateTime?
+  checklistResults String?  // JSON as text
+  delayReason      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  plan       MaintenancePlan? @relation(fields: [planId],       references: [id])
+  assignedTo User?            @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  workOrder  WorkOrder?
+
+  @@index([status])
+  @@index([dueAt])
+  @@map("maintenance_tasks")
+}
+
+model WorkOrder {
+  id           String   @id @default(uuid())
+  taskId       String?  @unique
+  requestId    String?
+  title        String
+  description  String?
+  assignedToId String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  notes        String?
+  partsUsed    String?  // JSON as text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  task               MaintenanceTask?         @relation(fields: [taskId],       references: [id])
+  assignedTo         User?                    @relation("WorkOrderAssignee", fields: [assignedToId], references: [id])
+  attachments        Attachment[]
+  maintenanceHistory AssetMaintenanceHistory[]
+  inventoryTransactions InventoryTransaction[]
+
+  @@index([assignedToId])
+  @@map("work_orders")
+}
+
+// ─── SLA ──────────────────────────────────────────────────────────────────────
+
+model SlaPolicy {
+  id                      String   @id @default(uuid())
+  categoryId              String   @unique
+  priority                String?  // "LOW", "MEDIUM", "HIGH", "CRITICAL"
+  responseTargetMinutes   Int
+  resolutionTargetMinutes Int
+  operatingHours          String?  // JSON as text
+  isActive                Boolean  @default(true)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  category  Category   @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  slaEvents SlaEvent[]
+
+  @@map("sla_policies")
+}
+
+model SlaEvent {
+  id        String   @id @default(uuid())
+  requestId String
+  policyId  String?
+  eventType String   // "RESPONSE_DUE", "RESOLUTION_DUE", "ESCALATED", "PAUSED", "RESUMED", "BREACHED"
+  targetAt  DateTime?
+  occurredAt DateTime @default(now())
+  isBreached Boolean  @default(false)
+  pauseReason String?
+
+  request SupportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  policy  SlaPolicy?     @relation(fields: [policyId],  references: [id])
+
+  @@index([requestId])
+  @@map("sla_events")
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  body      String
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ─── Knowledge Articles ───────────────────────────────────────────────────────
+
+model KnowledgeArticle {
+  id          String   @id @default(uuid())
+  title       String
+  content     String
+  categoryId  String?
+  status      String   @default("DRAFT") // "DRAFT", "PUBLISHED", "ARCHIVED"
+  authorId    String?
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  category Category? @relation(fields: [categoryId], references: [id])
+  author   User?     @relation(fields: [authorId],   references: [id])
+
+  @@index([status])
+  @@map("knowledge_articles")
+}
+
+// ─── Inventory ────────────────────────────────────────────────────────────────
+
+model InventoryItem {
+  id               String   @id @default(uuid())
+  name             String
+  description      String?
+  unit             String   // "piece", "metre", "litre"
+  currentStock     Int      @default(0)
+  minimumThreshold Int      @default(0)
+  location         String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  transactions InventoryTransaction[]
+
+  @@map("inventory_items")
+}
+
+model InventoryTransaction {
+  id              String   @id @default(uuid())
+  itemId          String
+  assetId         String?
+  workOrderId     String?
+  transactionType String   // "RECEIPT", "USAGE", "ADJUSTMENT", "DISPOSAL"
+  quantity        Int
+  reference       String?
+  performedBy     String
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  item      InventoryItem @relation(fields: [itemId],  references: [id], onDelete: Cascade)
+  asset     Asset?        @relation(fields: [assetId],     references: [id])
+  workOrder WorkOrder?    @relation(fields: [workOrderId], references: [id])
+  performer User          @relation(fields: [performedBy], references: [id])
+
+  @@index([itemId])
+  @@map("inventory_transactions")
+}
+
+// ─── Audit Logs ───────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String   // "LOGIN", "LOGOUT", "REQUEST_CREATED", etc.
+  entityType String?
+  entityId   String?
+  metadata   String?  // JSON as text
+  ipAddress  String?
+  userAgent  String?
+  outcome    String   // "SUCCESS", "FAILURE"
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ─── AI Classification ────────────────────────────────────────────────────────
+
+model RequestClassification {
+  id               String   @id @default(uuid())
+  requestId        String   @unique
+  // Suggested values from the classifier
+  suggestedCategory String?
+  suggestedPriority String?  // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+  confidence       Float    // 0.0 – 1.0
+  classifierSource String   // "local" | "openai" | "gemini"
+  classifierModel  String?  // e.g. "gpt-4o-mini" or "rules-v1"
+  rawResponse      String?  // JSON of classifier output for debugging
+  latencyMs        Int?     // time taken by the classifier in milliseconds
+  // Review state
+  reviewStatus     String   @default("PENDING") // "PENDING" | "APPROVED" | "CORRECTED" | "SKIPPED"
+  reviewedBy       String?  // user ID
+  reviewedAt       DateTime?
+  // Human corrections (populated when coordinator overrides)
+  correctedCategory String?
+  correctedPriority String?
+  correctionReason  String?
+  // Timestamps
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([reviewStatus])
+  @@index([classifierSource])
+  @@map("request_classifications")
+}

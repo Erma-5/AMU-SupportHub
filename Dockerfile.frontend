@@ -1,0 +1,39 @@
+# Multi-stage build for AMU SupportHub frontend
+
+# Stage 1: Build
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy package files
+COPY frontend/package.json frontend/package-lock.json ./
+
+# Install dependencies
+RUN npm ci
+
+# Copy source
+COPY frontend/src ./src
+COPY frontend/index.html ./
+COPY frontend/vite.config.ts ./
+COPY frontend/tsconfig.json ./
+COPY frontend/tailwind.config.ts ./
+COPY frontend/postcss.config.js ./
+
+# Build
+RUN npm run build
+
+# Stage 2: Serve
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install serve for production
+RUN npm install -g serve
+
+# Copy built app
+COPY --from=builder /app/dist ./dist
+
+EXPOSE 5173
+
+# Serve with fallback to index.html for SPA routing
+CMD ["serve", "-s", "dist", "-l", "5173"]
